@@ -1,0 +1,87 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>CredVault • Certificate services</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#eff4f6;color:#142940;font:16px/1.5 system-ui}main{max-width:1080px;margin:auto;padding:24px}header{background:#10293f;color:white;padding:28px;border-radius:20px}b{color:#73e5cc;letter-spacing:2px}h1,h2,p{margin:5px 0 12px}h1{font-size:clamp(26px,5vw,40px)}h2{font-size:20px}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));gap:18px}section{background:white;border-radius:16px;padding:22px;margin-top:18px;box-shadow:0 3px 10px #14324609}input,button,select{font:inherit;padding:10px 13px;border:1px solid #cbd8df;border-radius:9px;margin:5px 0}input,select{width:100%;min-width:0}button{cursor:pointer;background:#08675e;color:white;border:none;margin-right:6px}button:hover{background:#16425a}article{padding:14px 0;border-top:1px solid #dde5eb;overflow-wrap:anywhere}output{display:block;overflow-wrap:anywhere;color:#075950;font-weight:600;white-space:pre-line;margin-top:8px}small{display:block;color:#48647a}form{margin-bottom:12px}hr{border:1px solid #eff4f6}
+</style>
+<main><header><b>CREDVAULT</b><h1>Certificate services</h1>Request a certificate, track its progress or check an issued certificate.</header>
+<div class="grid"><section><h2>Request a certificate</h2><form id="apply">
+<input name="name" placeholder="Full name" required maxlength="120"><input name="phone" type="tel" placeholder="Phone number" required>
+<select name="gender" required><option value="">Select gender</option><option>Female</option><option>Male</option><option>Other</option><option>Prefer not to say</option></select>
+<input name="city" placeholder="City" required><input name="state" placeholder="State" required><button>Submit request</button><output></output></form></section>
+<section><h2>Track application</h2><form id="track"><input name="code" placeholder="APP-…" required><button>Track status</button><output></output></form><hr>
+<h2>Verify certificate</h2><form id="verify"><input name="code" placeholder="CERT-…" required><button>Verify</button><output></output></form></section></div>
+<section><h2>Admin workspace</h2><form id="login"><input name="username" placeholder="Username" required><input name="password" type="password" placeholder="Password" required><button>Sign in</button><output></output></form>
+<div id="panel" hidden><button id="refresh">Refresh records</button><button id="logout">Sign out</button><output id="notice"></output><div id="records"></div></div></section></main>
+<script>
+const $=id=>document.getElementById(id);
+let token='';
+async function api(path,method='GET',data){
+ const headers={'Content-Type':'application/json'};
+ if(token && path.startsWith('admin/')) headers.Authorization='Bearer '+token;
+ const response=await fetch('/api/'+path,{method,headers,body:JSON.stringify(data)});
+ const value=await response.json();
+ if(!response.ok) throw Error(value.message);
+ return value;
+}
+function form(id,fn){
+ const el=$(id);
+ el.onsubmit=async e=>{
+  e.preventDefault();
+  const button=el.querySelector('button'),out=el.querySelector('output');
+  button.disabled=true;
+  try{out.textContent=await fn(Object.fromEntries(new FormData(el)))}
+  catch(err){out.textContent=err.message}finally{button.disabled=false}
+ };
+}
+form('apply',async data=>{
+ const a=await api('applications','POST',data);
+ $('track').elements.code.value=a.applicationId;
+ $('apply').reset();
+ if(token) await refresh();
+ return 'Save your application ID\n'+a.applicationId;
+});
+form('track',async d=>{
+ const a=await api('applications/track/'+encodeURIComponent(d.code.trim().toUpperCase()));
+ return [a.name,a.status,new Date(a.submittedAt).toLocaleString()].join(' • ');
+});
+form('verify',async d=>{
+ const c=await api('certificates/verify/'+encodeURIComponent(d.code.trim().toUpperCase()));
+ return [c.status,c.name,c.phone,new Date(c.issuedOn).toLocaleString()].join(' • ');
+});
+form('login',async data=>{
+ token=(await api('admin/login','POST',data)).token;
+ $('login').reset();$('login').hidden=true;$('panel').hidden=false;await refresh();return '';
+});
+function add(parent,tag,text){
+ const el=document.createElement(tag);el.textContent=text;parent.append(el);return el;
+}
+async function refresh(){
+ try{
+ const lists=await Promise.all(['applications','certificates'].map(s=>api('admin/'+s)));
+ const box=$('records');box.replaceChildren();
+ lists.forEach((items,i)=>{
+  add(box,'h3',(i?'Certificates':'Applications')+' ('+items.length+')');
+  for(const r of items){
+   const el=add(box,'article',r.name+' • '+r.status);
+   add(el,'small',r.applicationId+' • '+r.phone+(i?'':' • '+r.city+', '+r.state));
+   if(i)add(el,'small',r.certificateId);
+   if(r.reason)add(el,'small',r.reason);
+   const actions=r.status==='Pending'?['Approve','Reject']:r.status==='Valid'?['Revoke']:[];
+   for(const action of actions)add(el,'button',action).onclick=async()=>{
+    try{
+     if(!confirm(action+' for '+r.name+'?'))return;
+     const reason=action==='Reject'?prompt('Optional reason',''):undefined;
+     if(reason===null)return;
+     const result=i?await api('admin/certificates/'+r.certificateId+'/revoke'):
+      await api('admin/applications/'+r.applicationId+'/'+action.toLowerCase(),'PATCH',{reason});
+     if(result.certificateId)$('verify').elements.code.value=result.certificateId;
+     $('notice').textContent=result.message+' '+(result.certificateId||'');await refresh();
+    }catch(e){$('notice').textContent=e.message}
+   };
+  }
+ });
+ }catch(e){$('notice').textContent=e.message}
+}
+$('refresh').onclick=refresh;
+$('logout').onclick=()=>location.reload();
+</script></html>
